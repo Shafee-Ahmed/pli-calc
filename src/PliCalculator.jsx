@@ -1,0 +1,415 @@
+import { useState } from "react";
+import {
+    AGE_LIMITS,
+    SUM_ASSURED,
+    FREQUENCIES,
+    calcAge,
+    getAllowedDurations,
+    getPolicyTerms,
+    getRebatePer1000,
+} from "./policyRules";
+
+/* ------------------------------------------------------------------ *
+ *  Helpers (formatting + date math only; no business rules here)
+ * ------------------------------------------------------------------ */
+
+const nf2 = new Intl.NumberFormat("en-IN", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+const nf0 = new Intl.NumberFormat("en-IN", { maximumFractionDigits: 0 });
+const fmt = (n) => nf2.format(n);
+const fmt0 = (n) => nf0.format(n);
+
+const pad = (n) => String(n).padStart(2, "0");
+const fmtDate = (d) => `${pad(d.getDate())}/${pad(d.getMonth() + 1)}/${d.getFullYear()}`;
+const fmtMonthYear = (d) => new Intl.DateTimeFormat("en", { month: "short", year: "numeric" }).format(d);
+const round2 = (n) => Math.round(n * 100) / 100;
+
+function parseISO(s) {
+    if (!s) return null;
+    const [y, m, d] = s.split("-").map(Number);
+    const dt = new Date(y, m - 1, d);
+    return isNaN(dt) ? null : dt;
+}
+
+function compute({ age, duration, amount, terms, freq, declarationDate }) {
+    const units = amount / 1000;
+    const monthly = round2(units * terms.premiumPer1000);
+    const totalMonthly = monthly * 12 * duration;
+    const maturityValue = terms.bonusPer1000 != null ? amount + units * terms.bonusPer1000 : null;
+
+    const installments = freq.perYear * duration;
+    const gross = monthly * freq.months;
+    const rebatePerInst = units * getRebatePer1000(freq.key, age, duration);
+    const payable = gross - rebatePerInst;
+    const totalRebate = rebatePerInst * installments;
+    const totalDeposit = totalMonthly - totalRebate;
+
+    const maturity = new Date(
+        declarationDate.getFullYear() + duration,
+        declarationDate.getMonth(),
+        declarationDate.getDate() - 1,
+    );
+    const lastInstallment = new Date(
+        declarationDate.getFullYear(),
+        declarationDate.getMonth() + duration * 12 - 1,
+        1,
+    );
+    return {
+        monthly,
+        totalMonthly,
+        maturityValue,
+        installments,
+        gross,
+        payable,
+        totalRebate,
+        totalDeposit,
+        gain: maturityValue != null ? maturityValue - totalDeposit : null,
+        maturity,
+        lastInstallment,
+    };
+}
+
+/* ------------------------------------------------------------------ *
+ *  Small UI pieces
+ * ------------------------------------------------------------------ */
+
+function Label({ children, aside }) {
+    return (
+        <div className="mb-2 flex items-center justify-between">
+            <span className="text-sm font-medium text-stone-600">{children}</span>
+            {aside}
+        </div>
+    );
+}
+
+function Notice({ title, body }) {
+    return (
+        <div className="flex h-full flex-col items-center justify-center px-4 text-center">
+            <div className="mb-5 h-px w-10 bg-[#718A75]" />
+            <p className="text-xl font-medium text-stone-800">
+                {title}
+            </p>
+            <p className="mt-2 max-w-sm text-sm leading-relaxed text-stone-500">{body}</p>
+        </div>
+    );
+}
+
+/* ------------------------------------------------------------------ *
+ *  Main
+ * ------------------------------------------------------------------ */
+
+export default function PliCalculatorPremium() {
+    const [dob, setDob] = useState("2002-04-08");
+    const [declarationDate, setDeclarationDate] = useState(() => {
+        const n = new Date();
+        return `${n.getFullYear()}-${pad(n.getMonth() + 1)}-${pad(n.getDate())}`;
+    });
+    const [durationSel, setDurationSel] = useState(10);
+    const [amount, setAmount] = useState(500000);
+    const [freqKey, setFreqKey] = useState("quarterly");
+
+    // --- derive everything from the inputs + rules ---
+    const dobDate = parseISO(dob);
+    const declaration = parseISO(declarationDate);
+    const dobValid = !!dobDate && !!declaration && dobDate < declaration;
+    const age = dobValid ? calcAge(dobDate, declaration) : null;
+    const ageOk = age != null && age >= AGE_LIMITS.min && age <= AGE_LIMITS.max;
+
+    const durations = ageOk ? getAllowedDurations(age) : [];
+    const duration = durations.includes(durationSel) ? durationSel : durations[0] ?? null; // fixed by age
+    const terms = duration ? getPolicyTerms(age, duration) : null;
+
+    const amt = Number(amount);
+    const amtOk = amt >= SUM_ASSURED.min && amt <= SUM_ASSURED.max;
+
+    const freq = FREQUENCIES.find((f) => f.key === freqKey);
+    const result = terms && amtOk ? compute({ age, duration, amount: amt, terms, freq, declarationDate: declaration }) : null;
+
+    let issue = null;
+    if (!declaration) issue = { title: "Check the declaration date", body: "Enter a valid date for the policy illustration." };
+    else if (!dobValid) issue = { title: "Check the date of birth", body: "Enter a date of birth before the declaration date." };
+    else if (!ageOk)
+        issue = {
+            title: `Age ${age} is outside the eligible range`,
+            body: `This policy is offered between ages ${AGE_LIMITS.min} and ${AGE_LIMITS.max}.`,
+        };
+    else if (!terms)
+        issue = {
+            title: `No policy terms for age ${age}`,
+            body: "Rates for this age haven't been added to policyRules.js yet.",
+        };
+    else if (!amtOk)
+        issue = {
+            title: "Check the policy amount",
+            body: `The policy amount cannot exceed ৳ ${fmt0(SUM_ASSURED.max)}.`,
+        };
+
+    const presets = [100000, 300000, 500000, 1000000].filter((v) => v >= SUM_ASSURED.min && v <= SUM_ASSURED.max);
+
+    return (
+        <div className="h-dvh overflow-hidden bg-[#F4F3EF] px-3 py-3 text-stone-800 antialiased sm:px-5 sm:py-4">
+            <div className="mx-auto flex h-full max-w-6xl flex-col">
+                {/* Masthead */}
+                <header className="mb-3 flex shrink-0 items-center justify-between border-b border-stone-300 pb-2">
+                    <div className="flex items-center gap-3">
+                        <div className="flex h-9 w-9 items-center justify-center rounded-md border border-[#718A75]/40 bg-[#E8EEE8] text-xs font-bold tracking-wide text-[#3F5945]">
+                            PLI
+                        </div>
+                        <div>
+                            <p className="text-xs font-semibold text-stone-700">Postal Life Insurance</p>
+                            <h1 className="mt-0.5 text-lg font-medium text-stone-800 sm:text-xl">
+                                ডাক জীবন বীমা
+                            </h1>
+                        </div>
+                    </div>
+                    <p className="hidden text-sm text-stone-500 sm:block">
+                        For {declaration ? fmtDate(declaration) : "—"}
+                    </p>
+                </header>
+
+                <div className="grid min-h-0 flex-1 grid-rows-[auto_minmax(0,1fr)] overflow-hidden rounded-xl border border-stone-200 bg-white shadow-sm lg:flex-none lg:grid-cols-[320px_minmax(0,1fr)] lg:grid-rows-[auto]">
+                    {/* ================= INPUT PANEL ================= */}
+                    <aside className="bg-[#F8F7F3] p-3 sm:p-4 lg:p-5">
+                        <div className="calculator-inputs grid grid-cols-2 gap-x-3 gap-y-2.5 xl:block xl:space-y-4">
+                            {/* DOB */}
+                            <div>
+                                <Label
+                                    aside={
+                                        age != null && (
+                                            <span className="rounded-md bg-[#E8EEE8] px-2 py-1 text-xs text-[#49644F]">
+                                                Age {age}
+                                            </span>
+                                        )
+                                    }
+                                >
+                                    Date of birth
+                                </Label>
+                                <input
+                                    type="date"
+                                    value={dob}
+                                    max={declarationDate || undefined}
+                                    onChange={(e) => setDob(e.target.value)}
+                                    className="date-input w-full rounded-md border border-stone-300 bg-white px-2.5 py-2 text-sm text-stone-800 outline-none transition focus:border-[#718A75] focus:ring-2 focus:ring-[#718A75]/20 sm:px-3"
+                                />
+                            </div>
+
+                            {/* Declaration date */}
+                            <div>
+                                <Label>Declaration date</Label>
+                                <input
+                                    type="date"
+                                    value={declarationDate}
+                                    onChange={(e) => setDeclarationDate(e.target.value)}
+                                    className="date-input w-full rounded-md border border-stone-300 bg-white px-2.5 py-2 text-sm text-stone-800 outline-none transition focus:border-[#718A75] focus:ring-2 focus:ring-[#718A75]/20 sm:px-3"
+                                />
+                            </div>
+
+                            {/* Duration */}
+                            <div>
+                                <Label>Policy term</Label>
+                                {durations.length ? (
+                                    <>
+                                        <div className="flex flex-nowrap gap-1.5 overflow-x-auto pb-1 md:flex-wrap md:overflow-visible">
+                                            {durations.map((d) => (
+                                                <button
+                                                    key={d}
+                                                    type="button"
+                                                    onClick={() => setDurationSel(d)}
+                                                    className={
+                                                        "shrink-0 rounded-md border px-3 py-2 text-xs font-medium transition " +
+                                                        (d === duration
+                                                            ? "border-[#718A75] bg-[#E8EEE8] text-[#3F5945]"
+                                                            : "border-stone-300 bg-white text-stone-600 hover:border-stone-400")
+                                                    }
+                                                >
+                                                    {d} years
+                                                </button>
+                                            ))}
+                                        </div>
+                                        {durations.length === 1 && (
+                                            <p className="term-data-note mt-1 text-[10px] text-stone-500">Only term with rates entered for this age</p>
+                                        )}
+                                    </>
+                                ) : (
+                                    <p className="rounded-md border border-dashed border-stone-300 px-3 py-2 text-xs text-stone-500">
+                                        {ageOk ? "No term available for this age" : "Enter a valid age first"}
+                                    </p>
+                                )}
+                            </div>
+
+                            {/* Amount */}
+                            <div>
+                                <Label>Policy amount</Label>
+                                <div className="relative">
+                                    <span className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-stone-500">৳</span>
+                                    <input
+                                        type="number"
+                                        inputMode="numeric"
+                                        min={SUM_ASSURED.min}
+                                        max={SUM_ASSURED.max}
+                                        step={SUM_ASSURED.step}
+                                        value={amount}
+                                        onChange={(e) => setAmount(e.target.value)}
+                                        onWheel={(e) => e.currentTarget.blur()}
+                                        className="w-full rounded-md border border-stone-300 bg-white py-2 pl-8 pr-3 text-sm tabular-nums text-stone-800 outline-none transition focus:border-[#718A75] focus:ring-2 focus:ring-[#718A75]/20"
+                                    />
+                                </div>
+                                <div className="amount-presets mt-2 flex flex-nowrap gap-1.5 overflow-x-auto pb-1 md:flex-wrap md:overflow-visible">
+                                    {presets.map((p) => (
+                                        <button
+                                            key={p}
+                                            type="button"
+                                            onClick={() => setAmount(p)}
+                                            className={
+                                                "shrink-0 rounded border px-2 py-1 text-[10px] transition " +
+                                                (amt === p ? "border-[#718A75] bg-[#E8EEE8] text-[#3F5945]" : "border-stone-300 bg-white text-stone-600 hover:border-stone-400")
+                                            }
+                                        >
+                                            {fmt0(p)}
+                                        </button>
+                                    ))}
+                                </div>
+                            </div>
+
+                            {/* Frequency */}
+                            <div className="col-span-2 xl:col-span-1">
+                                <Label>Payment frequency</Label>
+                                <div className="grid grid-cols-4 gap-1">
+                                    {FREQUENCIES.map((f) => (
+                                        <button
+                                            key={f.key}
+                                            type="button"
+                                            onClick={() => setFreqKey(f.key)}
+                                            className={
+                                                "whitespace-nowrap rounded border py-1.5 text-[10px] font-medium transition-colors sm:text-xs " +
+                                                (f.key === freqKey ? "border-[#718A75] bg-[#E8EEE8] text-[#3F5945]" : "border-stone-300 bg-white text-stone-600 hover:border-stone-400")
+                                            }
+                                        >
+                                            {f.label}
+                                        </button>
+                                    ))}
+                                </div>
+                            </div>
+                        </div>
+                    </aside>
+
+                    {/* ================= RESULT PANEL ================= */}
+                    <section className="min-h-0 overflow-hidden p-3 sm:p-4 lg:flex lg:h-auto lg:flex-col lg:p-5">
+                        {!result ? (
+                            <Notice {...issue} />
+                        ) : (
+                            <div className="flex h-full min-h-0 flex-col gap-3 lg:h-auto lg:gap-4">
+                                {/* Hero */}
+                                <div className="shrink-0">
+                                    <p className="text-xs font-medium text-stone-500 sm:text-sm">
+                                        Policyholder will get
+                                    </p>
+                                    <p className="mt-1 whitespace-nowrap text-[clamp(1.7rem,4vw,2.7rem)] font-semibold tabular-nums leading-tight text-stone-800">
+                                        {result.maturityValue != null ? (
+                                            <>
+                                                <span className="mr-1 text-[0.8em] text-[#55705C]">৳</span>
+                                                {fmt(result.maturityValue)}
+                                            </>
+                                        ) : (
+                                            "—"
+                                        )}
+                                    </p>
+                                    <p className="mt-1 text-[10px] leading-snug text-stone-500 sm:text-sm">
+                                        After <span className="font-medium text-stone-700">{fmtDate(result.maturity)}</span>
+                                        <span className="last-installment"> · Last installment {fmtMonthYear(result.lastInstallment)}</span>
+                                    </p>
+                                </div>
+
+                                {/* Key figures */}
+                                <div className="key-figures grid shrink-0 grid-cols-2 gap-1.5 sm:gap-2 md:grid-cols-3 xl:grid-cols-5">
+                                    <div className="rounded-lg border border-stone-200 bg-[#FAFAF8] p-2 sm:p-3">
+                                        <p className="text-[10px] leading-tight text-stone-500 sm:text-xs">Monthly premium</p>
+                                        <p className="mt-1 whitespace-nowrap text-xs font-semibold tabular-nums text-stone-800 sm:text-base">
+                                            ৳{fmt(result.monthly)}
+                                        </p>
+                                    </div>
+                                    <div className="rounded-lg border border-stone-200 bg-[#FAFAF8] p-2 sm:p-3">
+                                        <p className="text-[10px] leading-tight text-stone-500 sm:text-xs">Premium payable · {freq.label}</p>
+                                        <p className="mt-1 whitespace-nowrap text-xs font-semibold tabular-nums text-stone-800 sm:text-base">
+                                            ৳{fmt(result.payable)}
+                                        </p>
+                                        {result.totalRebate > 0 && (
+                                            <p className="mt-0.5 hidden text-[10px] text-[#55705C] lg:block">was ৳ {fmt(result.gross)}</p>
+                                        )}
+                                    </div>
+                                    <div className="rounded-lg border border-stone-200 bg-[#FAFAF8] p-2 sm:p-3">
+                                        <p className="text-[10px] leading-tight text-stone-500 sm:text-xs">Total max. deposit</p>
+                                        <p className="mt-1 whitespace-nowrap text-xs font-semibold tabular-nums text-stone-800 sm:text-base">
+                                            ৳{fmt(result.totalMonthly)}
+                                        </p>
+                                    </div>
+                                    <div className="rounded-lg border border-stone-200 bg-[#FAFAF8] p-2 sm:p-3">
+                                        <p className="text-[10px] leading-tight text-stone-500 sm:text-xs">Total deposit · {freq.label}</p>
+                                        <p className="mt-1 whitespace-nowrap text-xs font-semibold tabular-nums text-stone-800 sm:text-base">
+                                            ৳{fmt(result.totalDeposit)}
+                                        </p>
+                                        <p className="mt-0.5 text-[10px] text-stone-500">after rebate</p>
+                                    </div>
+                                    <div className="rebate-summary rounded-lg border border-stone-200 bg-[#FAFAF8] p-2 sm:p-3">
+                                        <p className="text-[10px] leading-tight text-stone-500 sm:text-xs">Total rebate</p>
+                                        <p className="mt-1 whitespace-nowrap text-xs font-semibold tabular-nums text-[#55705C] sm:text-base">
+                                            {result.totalRebate > 0 ? `৳${fmt(result.totalRebate)}` : "—"}
+                                        </p>
+                                    </div>
+                                </div>
+
+                                {/* Compare */}
+                                <div className="comparison-section hidden lg:block">
+                                    <p className="mb-1.5 text-xs font-medium text-stone-600">
+                                        Compare payment modes
+                                    </p>
+                                    <div className="overflow-x-auto">
+                                        <table className="w-full text-xs">
+                                            <thead className="border-b border-stone-200 text-stone-500">
+                                                <tr className="text-left">
+                                                    <th className="py-1.5 font-normal">Mode</th>
+                                                    <th className="py-1.5 text-right font-normal">Per installment</th>
+                                                    <th className="py-1.5 text-right font-normal">Rebate</th>
+                                                    <th className="py-1.5 text-right font-normal">Total deposit</th>
+                                                </tr>
+                                            </thead>
+                                            <tbody>
+                                                {FREQUENCIES.map((f) => {
+                                                    const r = compute({ age, duration, amount: amt, terms, freq: f, declarationDate: declaration });
+                                                    const active = f.key === freqKey;
+                                                    return (
+                                                        <tr
+                                                            key={f.key}
+                                                            onClick={() => setFreqKey(f.key)}
+                                                            className={
+                                                                "cursor-pointer border-b border-stone-100 transition hover:bg-stone-50 " +
+                                                                (active ? "bg-[#E8EEE8]" : "")
+                                                            }
+                                                        >
+                                                            <td className="py-2 pl-2 font-medium text-stone-800">{f.label}</td>
+                                                            <td className="py-2 text-right tabular-nums">{fmt(r.payable)}</td>
+                                                            <td className="py-2 text-right tabular-nums text-[#55705C]">
+                                                                {r.totalRebate > 0 ? fmt(r.totalRebate) : "—"}
+                                                            </td>
+                                                            <td className="py-2 pr-2 text-right font-medium tabular-nums text-stone-800">
+                                                                {fmt(r.totalDeposit)}
+                                                            </td>
+                                                        </tr>
+                                                    );
+                                                })}
+                                            </tbody>
+                                        </table>
+                                    </div>
+                                </div>
+                            </div>
+                        )}
+                    </section>
+                </div>
+
+                <footer className="brand-footer mt-2 shrink-0 items-center justify-between border-t border-stone-300 pt-2 text-[10px] text-stone-500">
+                    <p>This is an illustration only and does not constitute an official quotation.</p>
+                    <p>Developed by <span className="font-medium text-stone-700">Shafee Ahmed</span></p>
+                </footer>
+            </div>
+        </div>
+    );
+}

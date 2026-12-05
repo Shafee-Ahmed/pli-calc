@@ -1,0 +1,55 @@
+@import "tailwindcss";
+
+.date-input {
+  color-scheme: light;
+  accent-color: #718a75;
+}
+
+.date-input::-webkit-calendar-picker-indicator {
+  cursor: pointer;
+  opacity: 0.7;
+}
+
+@media (max-height: 700px) {
+  .comparison-section {
+    display: none !important;
+  }
+}
+
+.brand-footer {
+  display: none;
+}
+
+@media (min-height: 640px) {
+  .brand-footer {
+    display: flex;
+  }
+}
+
+@media (max-height: 640px) {
+  .calculator-inputs {
+    row-gap: 4px !important;
+  }
+
+  .amount-presets,
+  .term-data-note {
+    display: none !important;
+  }
+}
+
+@media (max-height: 640px) and (max-width: 767px) {
+  .last-installment,
+  .rebate-summary {
+    display: none !important;
+  }
+
+  .key-figures {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+
+@media (max-height: 640px) and (min-width: 1280px) {
+  .calculator-inputs > * + * {
+    margin-top: 8px !important;
+  }
+}

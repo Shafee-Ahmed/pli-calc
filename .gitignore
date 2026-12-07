@@ -22,3 +22,5 @@ dist-ssr
 *.njsproj
 *.sln
 *.sw?
+
+# The policy workbook is a runtime asset and must remain tracked.

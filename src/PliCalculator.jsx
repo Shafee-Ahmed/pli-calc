@@ -1,13 +1,6 @@
-import { useState } from "react";
-import {
-    AGE_LIMITS,
-    SUM_ASSURED,
-    FREQUENCIES,
-    calcAge,
-    getAllowedDurations,
-    getPolicyTerms,
-    getRebatePer1000,
-} from "./policyRules";
+import { useEffect, useState } from "react";
+import { FREQUENCIES, calcAge } from "./policyRules";
+import { loadPolicyWorkbook } from "./rateTables";
 
 /* ------------------------------------------------------------------ *
  *  Helpers (formatting + date math only; no business rules here)
@@ -30,15 +23,14 @@ function parseISO(s) {
     return isNaN(dt) ? null : dt;
 }
 
-function compute({ age, duration, amount, terms, freq, declarationDate }) {
+function compute({ duration, amount, terms, freq, rebatePer1000, declarationDate }) {
     const units = amount / 1000;
     const monthly = round2(units * terms.premiumPer1000);
     const totalMonthly = monthly * 12 * duration;
-    const maturityValue = terms.bonusPer1000 != null ? amount + units * terms.bonusPer1000 : null;
 
     const installments = freq.perYear * duration;
     const gross = monthly * freq.months;
-    const rebatePerInst = units * getRebatePer1000(freq.key, age, duration);
+    const rebatePerInst = units * rebatePer1000;
     const payable = gross - rebatePerInst;
     const totalRebate = rebatePerInst * installments;
     const totalDeposit = totalMonthly - totalRebate;
@@ -56,13 +48,11 @@ function compute({ age, duration, amount, terms, freq, declarationDate }) {
     return {
         monthly,
         totalMonthly,
-        maturityValue,
         installments,
         gross,
         payable,
         totalRebate,
         totalDeposit,
-        gain: maturityValue != null ? maturityValue - totalDeposit : null,
         maturity,
         lastInstallment,
     };
@@ -98,52 +88,92 @@ function Notice({ title, body }) {
  * ------------------------------------------------------------------ */
 
 export default function PliCalculatorPremium() {
+    const [rateTables, setRateTables] = useState(null);
+    const [rateLoadError, setRateLoadError] = useState(null);
+    const [policyName, setPolicyName] = useState("");
     const [dob, setDob] = useState("2002-04-08");
     const [declarationDate, setDeclarationDate] = useState(() => {
         const n = new Date();
         return `${n.getFullYear()}-${pad(n.getMonth() + 1)}-${pad(n.getDate())}`;
     });
-    const [durationSel, setDurationSel] = useState(10);
+    const [termSel, setTermSel] = useState("");
     const [amount, setAmount] = useState(500000);
     const [freqKey, setFreqKey] = useState("quarterly");
+
+    useEffect(() => {
+        let active = true;
+        loadPolicyWorkbook()
+            .then((tables) => {
+                if (!active) return;
+                setRateTables(tables);
+                setPolicyName(tables.policies[0]?.name ?? "");
+            })
+            .catch((error) => {
+                if (!active) return;
+                console.error("Failed to load PLI policy rates.", error);
+                setRateLoadError(error);
+            });
+        return () => {
+            active = false;
+        };
+    }, []);
 
     // --- derive everything from the inputs + rules ---
     const dobDate = parseISO(dob);
     const declaration = parseISO(declarationDate);
     const dobValid = !!dobDate && !!declaration && dobDate < declaration;
     const age = dobValid ? calcAge(dobDate, declaration) : null;
-    const ageOk = age != null && age >= AGE_LIMITS.min && age <= AGE_LIMITS.max;
 
-    const durations = ageOk ? getAllowedDurations(age) : [];
-    const duration = durations.includes(durationSel) ? durationSel : durations[0] ?? null; // fixed by age
-    const terms = duration ? getPolicyTerms(age, duration) : null;
+    const selectedPolicy = rateTables?.policies.find((policy) => policy.name === policyName) ?? null;
+    const options = Object.entries(selectedPolicy?.rates[age] ?? {})
+        .map(([key, option]) => ({
+            ...option,
+            key,
+        }))
+        .sort((a, b) => a.duration - b.duration);
+    const selectedOption = options.find((option) => option.key === termSel) ?? options[0] ?? null;
+    const duration = selectedOption?.duration ?? null;
+    const terms = selectedOption;
+    const usesMaturityAge = options.some((option) => option.maturityAge != null);
 
     const amt = Number(amount);
-    const amtOk = amt >= SUM_ASSURED.min && amt <= SUM_ASSURED.max;
+    const amtOk = Number.isFinite(amt) && amt > 0;
 
     const freq = FREQUENCIES.find((f) => f.key === freqKey);
-    const result = terms && amtOk ? compute({ age, duration, amount: amt, terms, freq, declarationDate: declaration }) : null;
+    const rebatePer1000 = rateTables?.rebatesByPolicy[policyName]?.[freq.key] ?? 0;
+    const result = terms && amtOk
+        ? compute({ duration, amount: amt, terms, freq, rebatePer1000, declarationDate: declaration })
+        : null;
 
     let issue = null;
-    if (!declaration) issue = { title: "Check the declaration date", body: "Enter a valid date for the policy illustration." };
-    else if (!dobValid) issue = { title: "Check the date of birth", body: "Enter a date of birth before the declaration date." };
-    else if (!ageOk)
+    if (rateLoadError)
         issue = {
-            title: `Age ${age} is outside the eligible range`,
-            body: `This policy is offered between ages ${AGE_LIMITS.min} and ${AGE_LIMITS.max}.`,
+            title: "Could not load policy rates",
+            body: "The calculator could not read PLI_rate_tables_transcribed.xlsx. Check that the workbook is available and try again.",
+        };
+    else if (!rateTables)
+        issue = { title: "Loading policy rates", body: "Reading the policy rates from the Excel workbook." };
+    else if (!selectedPolicy)
+        issue = { title: "No policy rate tables found", body: "The Excel workbook does not contain a readable policy table." };
+    else if (!declaration) issue = { title: "Check the declaration date", body: "Enter a valid date for the policy illustration." };
+    else if (!dobValid) issue = { title: "Check the date of birth", body: "Enter a date of birth before the declaration date." };
+    else if (!Object.hasOwn(selectedPolicy.rates, age))
+        issue = {
+            title: `No rates for age ${age}`,
+            body: `The workbook has no ${policyName} rates for this entry age.`,
         };
     else if (!terms)
         issue = {
-            title: `No policy terms for age ${age}`,
-            body: "Rates for this age haven't been added to policyRules.js yet.",
+            title: `No terms for age ${age}`,
+            body: `The workbook has no available ${policyName} terms for this entry age.`,
         };
     else if (!amtOk)
         issue = {
             title: "Check the policy amount",
-            body: `The policy amount cannot exceed ৳ ${fmt0(SUM_ASSURED.max)}.`,
+            body: "Enter a policy amount greater than zero.",
         };
 
-    const presets = [100000, 300000, 500000, 1000000].filter((v) => v >= SUM_ASSURED.min && v <= SUM_ASSURED.max);
+    const presets = [100000, 300000, 500000, 1000000];
 
     return (
         <div className="h-dvh overflow-hidden bg-[#F4F3EF] px-3 py-3 text-stone-800 antialiased sm:px-5 sm:py-4">
@@ -170,6 +200,24 @@ export default function PliCalculatorPremium() {
                     {/* ================= INPUT PANEL ================= */}
                     <aside className="bg-[#F8F7F3] p-3 sm:p-4 lg:p-5">
                         <div className="calculator-inputs grid grid-cols-2 gap-x-3 gap-y-2.5 xl:block xl:space-y-4">
+                            {/* Policy type */}
+                            <div className="col-span-2 xl:col-span-1">
+                                <Label>Policy type</Label>
+                                <select
+                                    value={policyName}
+                                    onChange={(e) => {
+                                        setPolicyName(e.target.value);
+                                        setTermSel("");
+                                    }}
+                                    disabled={!rateTables}
+                                    className="w-full rounded-md border border-stone-300 bg-white px-2.5 py-2 text-sm text-stone-800 outline-none transition focus:border-[#718A75] focus:ring-2 focus:ring-[#718A75]/20"
+                                >
+                                    {rateTables?.policies.map((policy) => (
+                                        <option key={policy.name} value={policy.name}>{policy.name}</option>
+                                    ))}
+                                </select>
+                            </div>
+
                             {/* DOB */}
                             <div>
                                 <Label
@@ -204,56 +252,59 @@ export default function PliCalculatorPremium() {
                             </div>
 
                             {/* Duration */}
-                            <div>
-                                <Label>Policy term</Label>
-                                {durations.length ? (
+                            <div className="col-span-2 xl:col-span-1">
+                                <Label>{usesMaturityAge ? "Maturity age" : "Policy term"}</Label>
+                                {options.length ? (
                                     <>
-                                        <div className="flex flex-nowrap gap-1.5 overflow-x-auto pb-1 md:flex-wrap md:overflow-visible">
-                                            {durations.map((d) => (
-                                                <button
-                                                    key={d}
-                                                    type="button"
-                                                    onClick={() => setDurationSel(d)}
-                                                    className={
-                                                        "shrink-0 rounded-md border px-3 py-2 text-xs font-medium transition " +
-                                                        (d === duration
-                                                            ? "border-[#718A75] bg-[#E8EEE8] text-[#3F5945]"
-                                                            : "border-stone-300 bg-white text-stone-600 hover:border-stone-400")
-                                                    }
+                                        <select
+                                            value={selectedOption?.key ?? ""}
+                                            onChange={(e) => setTermSel(e.target.value)}
+                                            className="w-full rounded-md border border-stone-300 bg-white px-2.5 py-2 text-sm text-stone-800 outline-none transition focus:border-[#718A75] focus:ring-2 focus:ring-[#718A75]/20"
+                                        >
+                                            {options.map((option) => (
+                                                <option
+                                                    key={option.key}
+                                                    value={option.key}
                                                 >
-                                                    {d} years
-                                                </button>
+                                                    {option.maturityAge != null
+                                                        ? `Maturity age ${option.maturityAge} (${option.duration}-year term)`
+                                                        : `${option.duration} years`}
+                                                </option>
                                             ))}
-                                        </div>
-                                        {durations.length === 1 && (
-                                            <p className="term-data-note mt-1 text-[10px] text-stone-500">Only term with rates entered for this age</p>
+                                        </select>
+                                        <p className="mt-1 text-[10px] leading-snug text-stone-500">
+                                            {usesMaturityAge
+                                                ? "Choose a listed maturity age; the policy term is shown in parentheses."
+                                                : `Choose a term with a rate listed for age ${age}.`}
+                                        </p>
+                                        {options.length === 1 && (
+                                            <p className="term-data-note mt-1 text-[10px] text-stone-500">Only term with rates in the workbook for this age</p>
                                         )}
                                     </>
                                 ) : (
                                     <p className="rounded-md border border-dashed border-stone-300 px-3 py-2 text-xs text-stone-500">
-                                        {ageOk ? "No term available for this age" : "Enter a valid age first"}
+                                        {age != null ? "No term available for this age" : "Enter a valid age first"}
                                     </p>
                                 )}
                             </div>
 
                             {/* Amount */}
-                            <div>
+                            <div className="col-span-2 xl:col-span-1">
                                 <Label>Policy amount</Label>
                                 <div className="relative">
                                     <span className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-stone-500">৳</span>
                                     <input
                                         type="number"
                                         inputMode="numeric"
-                                        min={SUM_ASSURED.min}
-                                        max={SUM_ASSURED.max}
-                                        step={SUM_ASSURED.step}
+                                        min={1}
+                                        step={1}
                                         value={amount}
                                         onChange={(e) => setAmount(e.target.value)}
                                         onWheel={(e) => e.currentTarget.blur()}
                                         className="w-full rounded-md border border-stone-300 bg-white py-2 pl-8 pr-3 text-sm tabular-nums text-stone-800 outline-none transition focus:border-[#718A75] focus:ring-2 focus:ring-[#718A75]/20"
                                     />
                                 </div>
-                                <div className="amount-presets mt-2 flex flex-nowrap gap-1.5 overflow-x-auto pb-1 md:flex-wrap md:overflow-visible">
+                                <div className="amount-presets mt-2 flex flex-wrap gap-1.5">
                                     {presets.map((p) => (
                                         <button
                                             key={p}
@@ -301,20 +352,14 @@ export default function PliCalculatorPremium() {
                                 {/* Hero */}
                                 <div className="shrink-0">
                                     <p className="text-xs font-medium text-stone-500 sm:text-sm">
-                                        Policyholder will get
+                                        Policy amount
                                     </p>
                                     <p className="mt-1 whitespace-nowrap text-[clamp(1.7rem,4vw,2.7rem)] font-semibold tabular-nums leading-tight text-stone-800">
-                                        {result.maturityValue != null ? (
-                                            <>
-                                                <span className="mr-1 text-[0.8em] text-[#55705C]">৳</span>
-                                                {fmt(result.maturityValue)}
-                                            </>
-                                        ) : (
-                                            "—"
-                                        )}
+                                        <span className="mr-1 text-[0.8em] text-[#55705C]">৳</span>
+                                        {fmt(amt)}
                                     </p>
                                     <p className="mt-1 text-[10px] leading-snug text-stone-500 sm:text-sm">
-                                        After <span className="font-medium text-stone-700">{fmtDate(result.maturity)}</span>
+                                        {selectedPolicy.name} · Term ends <span className="font-medium text-stone-700">{fmtDate(result.maturity)}</span>
                                         <span className="last-installment"> · Last installment {fmtMonthYear(result.lastInstallment)}</span>
                                     </p>
                                 </div>
@@ -337,7 +382,7 @@ export default function PliCalculatorPremium() {
                                         )}
                                     </div>
                                     <div className="rounded-lg border border-stone-200 bg-[#FAFAF8] p-2 sm:p-3">
-                                        <p className="text-[10px] leading-tight text-stone-500 sm:text-xs">Total max. deposit</p>
+                                        <p className="text-[10px] leading-tight text-stone-500 sm:text-xs">Total premiums before rebate</p>
                                         <p className="mt-1 whitespace-nowrap text-xs font-semibold tabular-nums text-stone-800 sm:text-base">
                                             ৳{fmt(result.totalMonthly)}
                                         </p>
@@ -347,7 +392,9 @@ export default function PliCalculatorPremium() {
                                         <p className="mt-1 whitespace-nowrap text-xs font-semibold tabular-nums text-stone-800 sm:text-base">
                                             ৳{fmt(result.totalDeposit)}
                                         </p>
-                                        <p className="mt-0.5 text-[10px] text-stone-500">after rebate</p>
+                                        {result.totalRebate > 0 && (
+                                            <p className="mt-0.5 text-[10px] text-stone-500">after rebate</p>
+                                        )}
                                     </div>
                                     <div className="rebate-summary rounded-lg border border-stone-200 bg-[#FAFAF8] p-2 sm:p-3">
                                         <p className="text-[10px] leading-tight text-stone-500 sm:text-xs">Total rebate</p>
@@ -374,7 +421,15 @@ export default function PliCalculatorPremium() {
                                             </thead>
                                             <tbody>
                                                 {FREQUENCIES.map((f) => {
-                                                    const r = compute({ age, duration, amount: amt, terms, freq: f, declarationDate: declaration });
+                                                    const frequencyRebate = rateTables?.rebatesByPolicy[policyName]?.[f.key] ?? 0;
+                                                    const r = compute({
+                                                        duration,
+                                                        amount: amt,
+                                                        terms,
+                                                        freq: f,
+                                                        rebatePer1000: frequencyRebate,
+                                                        declarationDate: declaration,
+                                                    });
                                                     const active = f.key === freqKey;
                                                     return (
                                                         <tr

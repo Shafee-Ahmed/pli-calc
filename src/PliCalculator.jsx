@@ -183,7 +183,7 @@ export default function PliCalculatorPremium() {
                 <header className="mb-3 flex shrink-0 items-center justify-between border-b border-stone-300 pb-2">
                     <div className="flex items-center gap-3">
                         <img
-                            src="/images/Postal_Life_Insurance-2024.jpg"
+                            src={`${import.meta.env.BASE_URL}images/Postal_Life_Insurance-2024.jpg`}
                             alt="Postal Life Insurance logo"
                             className="h-10 w-16 shrink-0 rounded-md border border-[#718A75]/40 bg-white object-contain p-0.5"
                         />

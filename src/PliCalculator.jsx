@@ -125,6 +125,7 @@ export default function PliCalculatorPremium() {
     const age = dobValid ? calcAge(dobDate, declaration) : null;
 
     const selectedPolicy = rateTables?.policies.find((policy) => policy.name === policyName) ?? null;
+    const hasMaturityPayout = ["Endowment", "Education-Marriage"].includes(policyName);
     const options = Object.entries(selectedPolicy?.rates[age] ?? {})
         .map(([key, option]) => ({
             ...option,
@@ -181,9 +182,11 @@ export default function PliCalculatorPremium() {
                 {/* Masthead */}
                 <header className="mb-3 flex shrink-0 items-center justify-between border-b border-stone-300 pb-2">
                     <div className="flex items-center gap-3">
-                        <div className="flex h-9 w-9 items-center justify-center rounded-md border border-[#718A75]/40 bg-[#E8EEE8] text-xs font-bold tracking-wide text-[#3F5945]">
-                            PLI
-                        </div>
+                        <img
+                            src="/images/Postal_Life_Insurance-2024.jpg"
+                            alt="Postal Life Insurance logo"
+                            className="h-10 w-16 shrink-0 rounded-md border border-[#718A75]/40 bg-white object-contain p-0.5"
+                        />
                         <div>
                             <p className="text-xs font-semibold text-stone-700">Postal Life Insurance</p>
                             <h1 className="mt-0.5 text-lg font-medium text-stone-800 sm:text-xl">
@@ -352,12 +355,28 @@ export default function PliCalculatorPremium() {
                                 {/* Hero */}
                                 <div className="shrink-0">
                                     <p className="text-xs font-medium text-stone-500 sm:text-sm">
-                                        Policy amount
+                                        Maturity payout
                                     </p>
-                                    <p className="mt-1 whitespace-nowrap text-[clamp(1.7rem,4vw,2.7rem)] font-semibold tabular-nums leading-tight text-stone-800">
-                                        <span className="mr-1 text-[0.8em] text-[#55705C]">৳</span>
-                                        {fmt(amt)}
+                                    <p className={
+                                        "mt-1 whitespace-nowrap font-semibold leading-tight text-stone-800 " +
+                                        (hasMaturityPayout
+                                            ? "text-[clamp(1.7rem,4vw,2.7rem)] tabular-nums"
+                                            : "text-lg sm:text-xl")
+                                    }>
+                                        {hasMaturityPayout ? (
+                                            <>
+                                                <span className="mr-1 text-[0.8em] text-[#55705C]">৳</span>
+                                                {fmt(amt)}
+                                            </>
+                                        ) : (
+                                            "No maturity payout"
+                                        )}
                                     </p>
+                                    {hasMaturityPayout && (
+                                        <p className="mt-1 text-[10px] text-stone-500 sm:text-xs">
+                                            Sum assured only; no bonus is included.
+                                        </p>
+                                    )}
                                     <p className="mt-1 text-[10px] leading-snug text-stone-500 sm:text-sm">
                                         {selectedPolicy.name} · Term ends <span className="font-medium text-stone-700">{fmtDate(result.maturity)}</span>
                                         <span className="last-installment"> · Last installment {fmtMonthYear(result.lastInstallment)}</span>

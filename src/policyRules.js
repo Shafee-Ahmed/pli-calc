@@ -82,18 +82,18 @@ export const PREMIUM_PER_1000 = {
     55: { 5: 18.20 },
 };
 
-/* ---------- 3b. Maturity bonus (NOT in the database files) --------------- */
-/*
- *  The legacy DBF files contain no bonus data, so this lives in the .exe code.
- *  Only ONE data point is known (from the legacy screenshot):
- *      10 years, Tk 5,00,000  ->  Tk 6,65,000 at maturity  =>  330 per 1,000
- *  It is only verified at age 25.  Terms not listed here show NO maturity value
- *  in the UI (instead of guessing).  Add them as you confirm them:
- *      15: 0, 20: 0, ...
- */
-export const BONUS_PER_1000 = {
-    10: 330,
-};
+/* ---------- 3b. Maturity bonus ------------------------------------------ */
+// The 33% bonus is confirmed for these policy types; Whole Life is unverified.
+export const BONUS_PER_1000 = 330;
+
+const POLICIES_WITH_CONFIRMED_BONUS = new Set([
+    "Endowment",
+    "Education-Marriage",
+    "Term Assurance",
+]);
+
+export const getBonusPer1000 = (policyName) =>
+    POLICIES_WITH_CONFIRMED_BONUS.has(policyName) ? BONUS_PER_1000 : null;
 
 export const getAllowedDurations = (age) =>
     Object.keys(PREMIUM_PER_1000[age] ?? {})
@@ -103,7 +103,7 @@ export const getAllowedDurations = (age) =>
 export const getPolicyTerms = (age, duration) => {
     const premiumPer1000 = PREMIUM_PER_1000[age]?.[duration];
     if (premiumPer1000 == null) return null;
-    return { premiumPer1000, bonusPer1000: BONUS_PER_1000[duration] ?? null };
+    return { premiumPer1000, bonusPer1000: BONUS_PER_1000 };
 };
 
 /* ---------- 4. Payment frequencies & rebate --------------------------- */

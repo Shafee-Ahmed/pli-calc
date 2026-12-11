@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { FREQUENCIES, calcAge } from "./policyRules";
+import { FREQUENCIES, calcAge, getBonusPer1000, getRebatePer1000 } from "./policyRules";
 import { loadPolicyWorkbook } from "./rateTables";
 
 /* ------------------------------------------------------------------ *
@@ -23,7 +23,7 @@ function parseISO(s) {
     return isNaN(dt) ? null : dt;
 }
 
-function compute({ duration, amount, terms, freq, rebatePer1000, declarationDate }) {
+function compute({ duration, amount, terms, freq, rebatePer1000, bonusPer1000, declarationDate }) {
     const units = amount / 1000;
     const monthly = round2(units * terms.premiumPer1000);
     const totalMonthly = monthly * 12 * duration;
@@ -34,6 +34,9 @@ function compute({ duration, amount, terms, freq, rebatePer1000, declarationDate
     const payable = gross - rebatePerInst;
     const totalRebate = rebatePerInst * installments;
     const totalDeposit = totalMonthly - totalRebate;
+    const maturityPayout = bonusPer1000 == null
+        ? null
+        : round2(amount + units * bonusPer1000);
 
     const maturity = new Date(
         declarationDate.getFullYear() + duration,
@@ -53,6 +56,8 @@ function compute({ duration, amount, terms, freq, rebatePer1000, declarationDate
         payable,
         totalRebate,
         totalDeposit,
+        maturityPayout,
+        bonusPer1000,
         maturity,
         lastInstallment,
     };
@@ -125,7 +130,6 @@ export default function PliCalculatorPremium() {
     const age = dobValid ? calcAge(dobDate, declaration) : null;
 
     const selectedPolicy = rateTables?.policies.find((policy) => policy.name === policyName) ?? null;
-    const hasMaturityPayout = ["Endowment", "Education-Marriage"].includes(policyName);
     const options = Object.entries(selectedPolicy?.rates[age] ?? {})
         .map(([key, option]) => ({
             ...option,
@@ -136,14 +140,16 @@ export default function PliCalculatorPremium() {
     const duration = selectedOption?.duration ?? null;
     const terms = selectedOption;
     const usesMaturityAge = options.some((option) => option.maturityAge != null);
+    const maturityAge = selectedOption?.maturityAge ?? (age != null && duration != null ? age + duration : null);
 
     const amt = Number(amount);
     const amtOk = Number.isFinite(amt) && amt > 0;
 
     const freq = FREQUENCIES.find((f) => f.key === freqKey);
-    const rebatePer1000 = rateTables?.rebatesByPolicy[policyName]?.[freq.key] ?? 0;
+    const rebatePer1000 = getRebatePer1000(freq.key, age, duration);
+    const bonusPer1000 = getBonusPer1000(policyName);
     const result = terms && amtOk
-        ? compute({ duration, amount: amt, terms, freq, rebatePer1000, declarationDate: declaration })
+        ? compute({ duration, amount: amt, terms, freq, rebatePer1000, bonusPer1000, declarationDate: declaration })
         : null;
 
     let issue = null;
@@ -177,8 +183,8 @@ export default function PliCalculatorPremium() {
     const presets = [100000, 300000, 500000, 1000000];
 
     return (
-        <div className="h-dvh overflow-hidden bg-[#F4F3EF] px-3 py-3 text-stone-800 antialiased sm:px-5 sm:py-4">
-            <div className="mx-auto flex h-full max-w-6xl flex-col">
+        <div className="min-h-dvh overflow-x-hidden bg-[#F4F3EF] px-3 py-3 text-stone-800 antialiased sm:px-5 sm:py-4 lg:h-dvh lg:overflow-hidden">
+            <div className="mx-auto flex min-h-[calc(100dvh-1.5rem)] max-w-6xl flex-col sm:min-h-[calc(100dvh-2rem)] lg:h-full lg:min-h-0">
                 {/* Masthead */}
                 <header className="mb-3 flex shrink-0 items-center justify-between border-b border-stone-300 pb-2">
                     <div className="flex items-center gap-3">
@@ -199,7 +205,7 @@ export default function PliCalculatorPremium() {
                     </p>
                 </header>
 
-                <div className="grid min-h-0 flex-1 grid-rows-[auto_minmax(0,1fr)] overflow-hidden rounded-xl border border-stone-200 bg-white shadow-sm lg:flex-none lg:grid-cols-[320px_minmax(0,1fr)] lg:grid-rows-[auto]">
+                <div className="grid min-h-0 flex-1 grid-rows-[auto_auto] overflow-visible rounded-xl border border-stone-200 bg-white shadow-sm lg:flex-none lg:grid-cols-[320px_minmax(0,1fr)] lg:grid-rows-[auto] lg:overflow-hidden">
                     {/* ================= INPUT PANEL ================= */}
                     <aside className="bg-[#F8F7F3] p-3 sm:p-4 lg:p-5">
                         <div className="calculator-inputs grid grid-cols-2 gap-x-3 gap-y-2.5 xl:block xl:space-y-4">
@@ -347,36 +353,31 @@ export default function PliCalculatorPremium() {
                     </aside>
 
                     {/* ================= RESULT PANEL ================= */}
-                    <section className="min-h-0 overflow-hidden p-3 sm:p-4 lg:flex lg:h-auto lg:flex-col lg:p-5">
+                    <section className="p-3 sm:p-4 lg:min-h-0 lg:overflow-hidden lg:flex lg:h-auto lg:flex-col lg:p-5">
                         {!result ? (
                             <Notice {...issue} />
                         ) : (
-                            <div className="flex h-full min-h-0 flex-col gap-3 lg:h-auto lg:gap-4">
+                            <div className="flex flex-col gap-3 lg:h-auto lg:min-h-0 lg:gap-4">
                                 {/* Hero */}
                                 <div className="shrink-0">
                                     <p className="text-xs font-medium text-stone-500 sm:text-sm">
-                                        Maturity payout
+                                        Maturity payout{maturityAge != null ? ` · age ${maturityAge}` : ""}
                                     </p>
-                                    <p className={
-                                        "mt-1 whitespace-nowrap font-semibold leading-tight text-stone-800 " +
-                                        (hasMaturityPayout
-                                            ? "text-[clamp(1.7rem,4vw,2.7rem)] tabular-nums"
-                                            : "text-lg sm:text-xl")
-                                    }>
-                                        {hasMaturityPayout ? (
-                                            <>
-                                                <span className="mr-1 text-[0.8em] text-[#55705C]">৳</span>
-                                                {fmt(amt)}
-                                            </>
-                                        ) : (
-                                            "No maturity payout"
-                                        )}
+                                    <p className="mt-1 whitespace-nowrap text-[clamp(1.7rem,4vw,2.7rem)] font-semibold leading-tight tabular-nums text-stone-800">
+                                        {result.maturityPayout == null
+                                            ? "Not verified"
+                                            : (
+                                                <>
+                                                    <span className="mr-1 text-[0.8em] text-[#55705C]">৳</span>
+                                                    {fmt(result.maturityPayout)}
+                                                </>
+                                            )}
                                     </p>
-                                    {hasMaturityPayout && (
-                                        <p className="mt-1 text-[10px] text-stone-500 sm:text-xs">
-                                            Sum assured only; no bonus is included.
-                                        </p>
-                                    )}
+                                    <p className="mt-1 text-[10px] text-stone-500 sm:text-xs">
+                                        {result.bonusPer1000 == null
+                                            ? "Maturity bonus for this term is not verified."
+                                            : `Includes a bonus of ৳${fmt0(result.bonusPer1000)} per ৳1,000 sum assured (33%).`}
+                                    </p>
                                     <p className="mt-1 text-[10px] leading-snug text-stone-500 sm:text-sm">
                                         {selectedPolicy.name} · Term ends <span className="font-medium text-stone-700">{fmtDate(result.maturity)}</span>
                                         <span className="last-installment"> · Last installment {fmtMonthYear(result.lastInstallment)}</span>
@@ -407,7 +408,7 @@ export default function PliCalculatorPremium() {
                                         </p>
                                     </div>
                                     <div className="rounded-lg border border-stone-200 bg-[#FAFAF8] p-2 sm:p-3">
-                                        <p className="text-[10px] leading-tight text-stone-500 sm:text-xs">Total deposit · {freq.label}</p>
+                                        <p className="text-[10px] leading-tight text-stone-500 sm:text-xs">Total deposit</p>
                                         <p className="mt-1 whitespace-nowrap text-xs font-semibold tabular-nums text-stone-800 sm:text-base">
                                             ৳{fmt(result.totalDeposit)}
                                         </p>
@@ -440,13 +441,13 @@ export default function PliCalculatorPremium() {
                                             </thead>
                                             <tbody>
                                                 {FREQUENCIES.map((f) => {
-                                                    const frequencyRebate = rateTables?.rebatesByPolicy[policyName]?.[f.key] ?? 0;
                                                     const r = compute({
                                                         duration,
                                                         amount: amt,
                                                         terms,
                                                         freq: f,
-                                                        rebatePer1000: frequencyRebate,
+                                                        rebatePer1000: getRebatePer1000(f.key, age, duration),
+                                                        bonusPer1000,
                                                         declarationDate: declaration,
                                                     });
                                                     const active = f.key === freqKey;

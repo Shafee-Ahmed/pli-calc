@@ -481,7 +481,7 @@ export default function PliCalculatorPremium() {
                 </div>
 
                 <footer className="brand-footer mt-2 shrink-0 items-center justify-between border-t border-stone-300 pt-2 text-[10px] text-stone-500">
-                    <p>This is an illustration only and does not constitute an official quotation.</p>
+                    <p></p>
                     <p>Developed by <span className="font-medium text-stone-700">Shafee Ahmed</span></p>
                 </footer>
             </div>

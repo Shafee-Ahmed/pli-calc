@@ -10,6 +10,7 @@ const nf2 = new Intl.NumberFormat("en-IN", { minimumFractionDigits: 2, maximumFr
 const nf0 = new Intl.NumberFormat("en-IN", { maximumFractionDigits: 0 });
 const fmt = (n) => nf2.format(n);
 const fmt0 = (n) => nf0.format(n);
+const policyDisplayName = (name) => name === "Term Assurance" ? "Fixed Terms" : name;
 
 const pad = (n) => String(n).padStart(2, "0");
 const fmtDate = (d) => `${pad(d.getDate())}/${pad(d.getMonth() + 1)}/${d.getFullYear()}`;
@@ -167,12 +168,12 @@ export default function PliCalculatorPremium() {
     else if (!Object.hasOwn(selectedPolicy.rates, age))
         issue = {
             title: `No rates for age ${age}`,
-            body: `The workbook has no ${policyName} rates for this entry age.`,
+            body: `The workbook has no ${policyDisplayName(policyName)} rates for this entry age.`,
         };
     else if (!terms)
         issue = {
             title: `No terms for age ${age}`,
-            body: `The workbook has no available ${policyName} terms for this entry age.`,
+            body: `The workbook has no available ${policyDisplayName(policyName)} terms for this entry age.`,
         };
     else if (!amtOk)
         issue = {
@@ -222,7 +223,7 @@ export default function PliCalculatorPremium() {
                                     className="w-full rounded-md border border-stone-300 bg-white px-2.5 py-2 text-sm text-stone-800 outline-none transition focus:border-[#718A75] focus:ring-2 focus:ring-[#718A75]/20"
                                 >
                                     {rateTables?.policies.map((policy) => (
-                                        <option key={policy.name} value={policy.name}>{policy.name}</option>
+                                        <option key={policy.name} value={policy.name}>{policyDisplayName(policy.name)}</option>
                                     ))}
                                 </select>
                             </div>
@@ -379,7 +380,7 @@ export default function PliCalculatorPremium() {
                                             : `Includes a bonus of ৳${fmt0(result.bonusPer1000)} per ৳1,000 sum assured (33%).`}
                                     </p>
                                     <p className="mt-1 text-[10px] leading-snug text-stone-500 sm:text-sm">
-                                        {selectedPolicy.name} · Term ends <span className="font-medium text-stone-700">{fmtDate(result.maturity)}</span>
+                                        {policyDisplayName(selectedPolicy.name)} · Term ends <span className="font-medium text-stone-700">{fmtDate(result.maturity)}</span>
                                         <span className="last-installment"> · Last installment {fmtMonthYear(result.lastInstallment)}</span>
                                     </p>
                                 </div>
